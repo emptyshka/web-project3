@@ -167,3 +167,19 @@ function createGameInterface() {
 }
 
 const gameUI = createGameInterface();
+
+function renderGameState(state) {
+    gameUI.scoreValue.textContent = state.score;
+
+    gameUI.cells.forEach(cell => {
+        const row = Number(cell.dataset.row);
+        const column = Number(cell.dataset.column);
+        const value = state.board[row][column];
+        cell.dataset.value = value;
+        cell.textContent = value === 0 ? "" : value;
+        cell.setAttribute("aria-label", `Строка ${row + 1}, столбец ${column + 1}: ${value || "пусто"}`);
+    });
+}
+
+let gameState = GameLogic.createInitialState();
+renderGameState(gameState);
