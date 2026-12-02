@@ -123,6 +123,22 @@ function createGameOver() {
     return { dialog, message, scoreValue, form, nameInput, saveButton, restartButton };
 }
 
+function createMobileControls() {
+    const controls = createElement("div", "mobile-controls");
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Направление движения плиток");
+    const buttons = [];
+
+    for (const [direction, label] of [["up", "Вверх"], ["left", "Влево"], ["down", "Вниз"], ["right", "Вправо"]]) {
+        const button = createButton(label, `button mobile-controls__button mobile-controls__button--${direction}`);
+        button.dataset.direction = direction;
+        controls.append(button);
+        buttons.push(button);
+    }
+
+    return { controls, buttons };
+}
+
 function createGameInterface() {
     const main = createElement("main", "game");
     const header = createElement("header", "game__header");
@@ -154,16 +170,21 @@ function createGameInterface() {
     toolbar.append(newGameButton, undoButton, leaderboardButton);
 
     const { board, cells } = createBoard();
-    const help = createElement("p", "game__help", "Управление на компьютере — стрелками на клавиатуре.");
+    const help = createElement("p", "game__help");
     help.id = "game-help";
+    help.append(
+        createElement("span", "game__help-desktop", "Управление на компьютере — стрелками на клавиатуре."),
+        createElement("span", "game__help-mobile", "Нажимайте кнопки направлений под игровым полем.")
+    );
+    const mobile = createMobileControls();
     const leaderboard = createLeaderboard();
     const gameOver = createGameOver();
     leaderboardButton.addEventListener("click", () => leaderboard.dialog.showModal());
 
-    main.append(header, toolbar, board, help);
+    main.append(header, toolbar, board, mobile.controls, help);
     document.body.append(main, leaderboard.dialog, gameOver.dialog);
 
-    return { main, board, cells, scoreValue, newGameButton, undoButton, leaderboardButton, leaderboard, gameOver };
+    return { main, board, cells, scoreValue, newGameButton, undoButton, leaderboardButton, leaderboard, gameOver, mobile };
 }
 
 const gameUI = createGameInterface();
@@ -183,3 +204,65 @@ function renderGameState(state) {
 
 let gameState = GameLogic.createInitialState();
 renderGameState(gameState);
+
+function isGameInputBlocked() {
+    return gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
+}
+
+function updateControls() {
+    const blocked = isGameInputBlocked();
+    gameUI.mobile.controls.hidden = blocked;
+
+    for (const button of gameUI.mobile.buttons) {
+        button.disabled = blocked;
+    }
+}
+
+function playMove(direction) {
+    if (isGameInputBlocked()) {
+        return false;
+    }
+
+    const result = GameLogic.applyMove(gameState, direction);
+
+    if (!result.changed) {
+        return false;
+    }
+
+    gameState = result.state;
+    renderGameState(gameState);
+    return true;
+}
+
+const keyDirections = new Map([
+    ["ArrowUp", "up"],
+    ["ArrowLeft", "left"],
+    ["ArrowDown", "down"],
+    ["ArrowRight", "right"]
+]);
+
+document.addEventListener("keydown", event => {
+    const direction = keyDirections.get(event.key);
+    const target = event.target;
+    const isEditing = target instanceof Element && (target.isContentEditable || target.closest("input, textarea, select"));
+
+    if (!direction || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isEditing || isGameInputBlocked()) {
+        return;
+    }
+
+    event.preventDefault();
+    playMove(direction);
+});
+
+for (const button of gameUI.mobile.buttons) {
+    button.addEventListener("click", () => playMove(button.dataset.direction));
+}
+
+// Оба диалога блокируют управление независимо от способа открытия и закрытия.
+const dialogObserver = new MutationObserver(updateControls);
+
+for (const dialog of [gameUI.leaderboard.dialog, gameUI.gameOver.dialog]) {
+    dialogObserver.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+}
+
+updateControls();
