@@ -212,6 +212,7 @@ const savedSession = GameStorage.loadSession();
 let gameState = savedSession.session ? savedSession.session.current : GameLogic.createInitialState();
 let previousState = savedSession.session ? savedSession.session.previous : null;
 let isGameOver = savedSession.session ? savedSession.session.isGameOver : false;
+let isAnimating = false;
 let sessionId = savedSession.session?.sessionId || GameStorage.createSessionId();
 let recordSaved = Boolean(savedSession.session?.recordSaved)
     || (isGameOver && GameStorage.loadRecords().records.some(record => record.id === sessionId));
@@ -227,14 +228,16 @@ function saveGameSession() {
 }
 
 function isGameInputBlocked() {
-    return isGameOver || gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
+    return isAnimating || isGameOver || gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
 }
 
 function updateControls() {
     const blocked = isGameInputBlocked();
-    gameUI.mobile.controls.hidden = blocked;
+    gameUI.mobile.controls.hidden = isGameOver || gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
+    gameUI.board.setAttribute("aria-busy", String(isAnimating));
     gameUI.undoButton.disabled = blocked || previousState === null;
-    gameUI.newGameButton.disabled = gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
+    gameUI.newGameButton.disabled = isAnimating || gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
+    gameUI.leaderboardButton.disabled = isAnimating;
 
     for (const button of gameUI.mobile.buttons) {
         button.disabled = blocked;
@@ -321,6 +324,10 @@ function finishGameIfNeeded() {
 }
 
 function startNewGame() {
+    if (isAnimating) {
+        return;
+    }
+
     gameState = GameLogic.createInitialState();
     previousState = null;
     isGameOver = false;
@@ -354,7 +361,7 @@ function undoMove() {
     return true;
 }
 
-function playMove(direction) {
+async function playMove(direction) {
     if (isGameInputBlocked()) {
         return false;
     }
@@ -369,10 +376,25 @@ function playMove(direction) {
 
     previousState = gameState;
     gameState = result.state;
-    renderGameState(gameState);
-    finishGameIfNeeded();
+    isGameOver = !GameLogic.hasMoves(gameState.board);
+
+    if (isGameOver) {
+        previousState = null;
+    }
+
+    isAnimating = true;
     updateControls();
     saveGameSession();
+
+    try {
+        await GameAnimations.play(gameUI, result, () => renderGameState(gameState));
+    } finally {
+        isAnimating = false;
+        renderGameState(gameState);
+        finishGameIfNeeded();
+        updateControls();
+    }
+
     return true;
 }
 
@@ -388,7 +410,7 @@ document.addEventListener("keydown", event => {
     const target = event.target;
     const isEditing = target instanceof Element && (target.isContentEditable || target.closest("input, textarea, select"));
 
-    if (!direction || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isEditing || isGameInputBlocked()) {
+    if (!direction || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isEditing || (isGameInputBlocked() && !isAnimating)) {
         return;
     }
 

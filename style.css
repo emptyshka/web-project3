@@ -143,6 +143,7 @@ button:disabled {
 }
 
 .board {
+    position: relative;
     display: grid;
     grid-template-rows: repeat(4, minmax(0, 1fr));
     gap: 0.65rem;
@@ -174,6 +175,23 @@ button:disabled {
     font-weight: 750;
     font-variant-numeric: tabular-nums;
     line-height: 1;
+}
+
+.board__animation-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+}
+
+.board__moving-tile {
+    position: absolute;
+    will-change: transform;
+}
+
+.board.board--animating > .board__row > .board__cell {
+    color: transparent;
+    background: #eaf0fa;
 }
 
 .board__cell[data-value]:not([data-value="0"]) {

@@ -12,22 +12,26 @@ const GameLogic = (() => {
         return board.map(row => row.slice());
     }
 
-    function mergeLine(line) {
+    function mergeLine(line, withSources = false) {
         const values = [];
+        const groups = [];
         let scoreGained = 0;
 
-        for (const value of line) {
+        for (const [source, value] of line.entries()) {
             if (value === 0) {
                 continue;
             }
 
             values.push(value);
+            groups.push([source]);
 
             // По заданию новая плитка может снова слиться за тот же ход.
             // Поэтому [4, 4, 4, 4] даёт [16, 0, 0, 0] и 32 очка.
             while (values.length > 1 && values.at(-1) === values.at(-2)) {
                 const merged = values.pop() + values.pop();
                 values.push(merged);
+                const sources = groups.pop();
+                groups.at(-1).push(...sources);
                 scoreGained += merged;
             }
         }
@@ -36,7 +40,7 @@ const GameLogic = (() => {
             values.push(0);
         }
 
-        return { values, scoreGained };
+        return withSources ? { values, scoreGained, groups } : { values, scoreGained };
     }
 
     function getPosition(direction, line, offset) {
@@ -48,7 +52,7 @@ const GameLogic = (() => {
         }
     }
 
-    function slideBoard(board, direction) {
+    function planMove(board, direction) {
         if (!DIRECTIONS.includes(direction)) {
             throw new RangeError(`Неизвестное направление: ${direction}`);
         }
@@ -56,22 +60,39 @@ const GameLogic = (() => {
         const nextBoard = createEmptyBoard();
         let scoreGained = 0;
         let changed = false;
+        const moves = [];
+        const merged = [];
 
         for (let line = 0; line < SIZE; line += 1) {
             const positions = Array.from({ length: SIZE }, (_, offset) => getPosition(direction, line, offset));
             const values = positions.map(({ row, column }) => board[row][column]);
-            const merged = mergeLine(values);
-            scoreGained += merged.scoreGained;
+            const result = mergeLine(values, true);
+            scoreGained += result.scoreGained;
+
+            result.groups.forEach((sources, target) => {
+                if (sources.length > 1) {
+                    merged.push(positions[target]);
+                }
+
+                for (const source of sources) {
+                    moves.push({ from: positions[source], to: positions[target], value: values[source] });
+                }
+            });
 
             positions.forEach(({ row, column }, offset) => {
-                nextBoard[row][column] = merged.values[offset];
+                nextBoard[row][column] = result.values[offset];
 
-                if (board[row][column] !== merged.values[offset]) {
+                if (board[row][column] !== result.values[offset]) {
                     changed = true;
                 }
             });
         }
 
+        return { board: nextBoard, scoreGained, changed, moves, merged };
+    }
+
+    function slideBoard(board, direction) {
+        const { board: nextBoard, scoreGained, changed } = planMove(board, direction);
         return { board: nextBoard, scoreGained, changed };
     }
 
@@ -107,7 +128,7 @@ const GameLogic = (() => {
     }
 
     function applyMove(state, direction, random = Math.random) {
-        const movement = slideBoard(state.board, direction);
+        const movement = planMove(state.board, direction);
 
         if (!movement.changed) {
             return { state, changed: false, scoreGained: 0, spawned: [] };
@@ -120,7 +141,9 @@ const GameLogic = (() => {
             state: { board, score: state.score + movement.scoreGained },
             changed: true,
             scoreGained: movement.scoreGained,
-            spawned
+            spawned,
+            moves: movement.moves,
+            merged: movement.merged
         };
     }
 
