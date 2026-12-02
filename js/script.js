@@ -118,7 +118,10 @@ function createGameOver() {
 
     const restartButton = createButton("Начать заново", "button");
     restartButton.disabled = true;
-    dialog.append(title, message, score, form, restartButton);
+    const recordsButton = createButton("Таблица рекордов", "button");
+    recordsButton.setAttribute("aria-haspopup", "dialog");
+    recordsButton.addEventListener("click", () => openLeaderboard());
+    dialog.append(title, message, score, form, restartButton, recordsButton);
 
     return { dialog, message, scoreValue, form, nameInput, saveButton, restartButton };
 }
@@ -179,7 +182,7 @@ function createGameInterface() {
     const mobile = createMobileControls();
     const leaderboard = createLeaderboard();
     const gameOver = createGameOver();
-    leaderboardButton.addEventListener("click", () => leaderboard.dialog.showModal());
+    leaderboardButton.addEventListener("click", () => openLeaderboard());
 
     const storageNotice = createElement("p", "game__help");
     storageNotice.setAttribute("role", "status");
@@ -209,10 +212,13 @@ const savedSession = GameStorage.loadSession();
 let gameState = savedSession.session ? savedSession.session.current : GameLogic.createInitialState();
 let previousState = savedSession.session ? savedSession.session.previous : null;
 let isGameOver = savedSession.session ? savedSession.session.isGameOver : false;
+let sessionId = savedSession.session?.sessionId || GameStorage.createSessionId();
+let recordSaved = Boolean(savedSession.session?.recordSaved)
+    || (isGameOver && GameStorage.loadRecords().records.some(record => record.id === sessionId));
 renderGameState(gameState);
 
 function saveGameSession() {
-    const saved = GameStorage.saveSession({ version: 1, current: gameState, previous: previousState, isGameOver });
+    const saved = GameStorage.saveSession({ version: 1, current: gameState, previous: previousState, isGameOver, sessionId, recordSaved });
     gameUI.storageNotice.hidden = saved;
 
     if (!saved) {
@@ -235,6 +241,68 @@ function updateControls() {
     }
 }
 
+function openLeaderboard() {
+    const loaded = GameStorage.loadRecords();
+    gameUI.leaderboard.body.replaceChildren();
+
+    loaded.records.forEach((record, index) => {
+        const row = createElement("tr");
+        const date = new Intl.DateTimeFormat("ru-RU", {
+            day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+        }).format(new Date(record.date));
+
+        for (const value of [index + 1, record.name, record.score, date]) {
+            row.append(createElement("td", "", value));
+        }
+
+        gameUI.leaderboard.body.append(row);
+    });
+
+    gameUI.leaderboard.empty.hidden = loaded.records.length > 0;
+    gameUI.leaderboard.empty.textContent = loaded.status === "invalid"
+        ? "Не удалось прочитать таблицу рекордов: сохранённые данные повреждены."
+        : loaded.status === "unavailable" ? "Хранилище рекордов недоступно." : "Пока нет сохранённых результатов.";
+
+    if (!gameUI.leaderboard.dialog.open) {
+        gameUI.leaderboard.dialog.showModal();
+    }
+}
+
+function updateRecordForm() {
+    gameUI.gameOver.form.hidden = recordSaved;
+    gameUI.gameOver.saveButton.disabled = !isGameOver || recordSaved;
+    gameUI.gameOver.message.textContent = recordSaved ? "Ваш рекорд сохранен." : "Доступных ходов больше нет.";
+}
+
+function submitRecord(event) {
+    event.preventDefault();
+
+    if (!isGameOver || recordSaved) {
+        return;
+    }
+
+    const name = gameUI.gameOver.nameInput.value.trim();
+
+    if (!name) {
+        gameUI.gameOver.nameInput.setCustomValidity("Введите имя, а не только пробелы.");
+        gameUI.gameOver.nameInput.reportValidity();
+        return;
+    }
+
+    const result = GameStorage.saveRecord({ id: sessionId, name, score: gameState.score, date: new Date().toISOString() });
+
+    if (!result.ok) {
+        gameUI.gameOver.message.textContent = result.status === "invalid"
+            ? "Не удалось сохранить результат: таблица рекордов повреждена."
+            : "Не удалось сохранить результат. Проверьте доступность хранилища и повторите попытку.";
+        return;
+    }
+
+    recordSaved = true;
+    updateRecordForm();
+    saveGameSession();
+}
+
 function finishGameIfNeeded() {
     if (GameLogic.hasMoves(gameState.board)) {
         return;
@@ -243,7 +311,7 @@ function finishGameIfNeeded() {
     isGameOver = true;
     previousState = null;
     gameUI.gameOver.scoreValue.textContent = gameState.score;
-    gameUI.gameOver.message.textContent = "Доступных ходов больше нет.";
+    updateRecordForm();
 
     if (!gameUI.gameOver.dialog.open) {
         gameUI.gameOver.dialog.showModal();
@@ -256,12 +324,16 @@ function startNewGame() {
     gameState = GameLogic.createInitialState();
     previousState = null;
     isGameOver = false;
+    sessionId = GameStorage.createSessionId();
+    recordSaved = false;
     gameUI.leaderboard.dialog.close();
     gameUI.gameOver.dialog.close();
     gameUI.gameOver.form.reset();
+    gameUI.gameOver.nameInput.setCustomValidity("");
     gameUI.gameOver.form.hidden = false;
     gameUI.gameOver.message.textContent = "Доступных ходов больше нет.";
     gameUI.gameOver.scoreValue.textContent = "0";
+    updateRecordForm();
     renderGameState(gameState);
     updateControls();
     saveGameSession();
@@ -333,6 +405,8 @@ gameUI.undoButton.addEventListener("click", undoMove);
 gameUI.gameOver.restartButton.disabled = false;
 gameUI.gameOver.restartButton.addEventListener("click", startNewGame);
 gameUI.gameOver.dialog.addEventListener("cancel", event => event.preventDefault());
+gameUI.gameOver.form.addEventListener("submit", submitRecord);
+gameUI.gameOver.nameInput.addEventListener("input", () => gameUI.gameOver.nameInput.setCustomValidity(""));
 
 // Оба диалога блокируют управление независимо от способа открытия и закрытия.
 const dialogObserver = new MutationObserver(updateControls);
@@ -344,7 +418,7 @@ for (const dialog of [gameUI.leaderboard.dialog, gameUI.gameOver.dialog]) {
 finishGameIfNeeded();
 updateControls();
 
-if (savedSession.status === "missing") {
+if (savedSession.status === "missing" || savedSession.status === "loaded") {
     saveGameSession();
 } else if (savedSession.status === "invalid" || savedSession.status === "unavailable") {
     gameUI.storageNotice.hidden = false;
