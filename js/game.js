@@ -124,5 +124,9 @@ const GameLogic = (() => {
         };
     }
 
-    return { createEmptyBoard, mergeLine, slideBoard, spawnTiles, createInitialState, applyMove };
+    function hasMoves(board) {
+        return DIRECTIONS.some(direction => slideBoard(board, direction).changed);
+    }
+
+    return { createEmptyBoard, mergeLine, slideBoard, spawnTiles, createInitialState, applyMove, hasMoves };
 })();

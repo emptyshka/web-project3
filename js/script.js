@@ -203,19 +203,68 @@ function renderGameState(state) {
 }
 
 let gameState = GameLogic.createInitialState();
+let previousState = null;
+let isGameOver = false;
 renderGameState(gameState);
 
 function isGameInputBlocked() {
-    return gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
+    return isGameOver || gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
 }
 
 function updateControls() {
     const blocked = isGameInputBlocked();
     gameUI.mobile.controls.hidden = blocked;
+    gameUI.undoButton.disabled = blocked || previousState === null;
+    gameUI.newGameButton.disabled = gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
 
     for (const button of gameUI.mobile.buttons) {
         button.disabled = blocked;
     }
+}
+
+function finishGameIfNeeded() {
+    if (GameLogic.hasMoves(gameState.board)) {
+        return;
+    }
+
+    isGameOver = true;
+    previousState = null;
+    gameUI.gameOver.scoreValue.textContent = gameState.score;
+    gameUI.gameOver.message.textContent = "Доступных ходов больше нет.";
+
+    if (!gameUI.gameOver.dialog.open) {
+        gameUI.gameOver.dialog.showModal();
+    }
+
+    updateControls();
+}
+
+function startNewGame() {
+    gameState = GameLogic.createInitialState();
+    previousState = null;
+    isGameOver = false;
+    gameUI.leaderboard.dialog.close();
+    gameUI.gameOver.dialog.close();
+    gameUI.gameOver.form.reset();
+    gameUI.gameOver.form.hidden = false;
+    gameUI.gameOver.message.textContent = "Доступных ходов больше нет.";
+    gameUI.gameOver.scoreValue.textContent = "0";
+    renderGameState(gameState);
+    updateControls();
+    gameUI.board.focus({ preventScroll: true });
+}
+
+function undoMove() {
+    if (previousState === null || isGameInputBlocked()) {
+        return false;
+    }
+
+    gameState = previousState;
+    previousState = null;
+    renderGameState(gameState);
+    updateControls();
+    gameUI.board.focus({ preventScroll: true });
+    return true;
 }
 
 function playMove(direction) {
@@ -226,11 +275,15 @@ function playMove(direction) {
     const result = GameLogic.applyMove(gameState, direction);
 
     if (!result.changed) {
+        finishGameIfNeeded();
         return false;
     }
 
+    previousState = gameState;
     gameState = result.state;
     renderGameState(gameState);
+    finishGameIfNeeded();
+    updateControls();
     return true;
 }
 
@@ -257,6 +310,12 @@ document.addEventListener("keydown", event => {
 for (const button of gameUI.mobile.buttons) {
     button.addEventListener("click", () => playMove(button.dataset.direction));
 }
+
+gameUI.newGameButton.addEventListener("click", startNewGame);
+gameUI.undoButton.addEventListener("click", undoMove);
+gameUI.gameOver.restartButton.disabled = false;
+gameUI.gameOver.restartButton.addEventListener("click", startNewGame);
+gameUI.gameOver.dialog.addEventListener("cancel", event => event.preventDefault());
 
 // Оба диалога блокируют управление независимо от способа открытия и закрытия.
 const dialogObserver = new MutationObserver(updateControls);
