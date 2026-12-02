@@ -181,10 +181,13 @@ function createGameInterface() {
     const gameOver = createGameOver();
     leaderboardButton.addEventListener("click", () => leaderboard.dialog.showModal());
 
-    main.append(header, toolbar, board, mobile.controls, help);
+    const storageNotice = createElement("p", "game__help");
+    storageNotice.setAttribute("role", "status");
+    storageNotice.hidden = true;
+    main.append(header, toolbar, board, mobile.controls, help, storageNotice);
     document.body.append(main, leaderboard.dialog, gameOver.dialog);
 
-    return { main, board, cells, scoreValue, newGameButton, undoButton, leaderboardButton, leaderboard, gameOver, mobile };
+    return { main, board, cells, scoreValue, newGameButton, undoButton, leaderboardButton, leaderboard, gameOver, mobile, storageNotice };
 }
 
 const gameUI = createGameInterface();
@@ -202,10 +205,20 @@ function renderGameState(state) {
     });
 }
 
-let gameState = GameLogic.createInitialState();
-let previousState = null;
-let isGameOver = false;
+const savedSession = GameStorage.loadSession();
+let gameState = savedSession.session ? savedSession.session.current : GameLogic.createInitialState();
+let previousState = savedSession.session ? savedSession.session.previous : null;
+let isGameOver = savedSession.session ? savedSession.session.isGameOver : false;
 renderGameState(gameState);
+
+function saveGameSession() {
+    const saved = GameStorage.saveSession({ version: 1, current: gameState, previous: previousState, isGameOver });
+    gameUI.storageNotice.hidden = saved;
+
+    if (!saved) {
+        gameUI.storageNotice.textContent = "Сохранение недоступно. Игра продолжится в этой вкладке, но может потеряться после её закрытия.";
+    }
+}
 
 function isGameInputBlocked() {
     return isGameOver || gameUI.leaderboard.dialog.open || gameUI.gameOver.dialog.open;
@@ -251,6 +264,7 @@ function startNewGame() {
     gameUI.gameOver.scoreValue.textContent = "0";
     renderGameState(gameState);
     updateControls();
+    saveGameSession();
     gameUI.board.focus({ preventScroll: true });
 }
 
@@ -263,6 +277,7 @@ function undoMove() {
     previousState = null;
     renderGameState(gameState);
     updateControls();
+    saveGameSession();
     gameUI.board.focus({ preventScroll: true });
     return true;
 }
@@ -276,6 +291,7 @@ function playMove(direction) {
 
     if (!result.changed) {
         finishGameIfNeeded();
+        saveGameSession();
         return false;
     }
 
@@ -284,6 +300,7 @@ function playMove(direction) {
     renderGameState(gameState);
     finishGameIfNeeded();
     updateControls();
+    saveGameSession();
     return true;
 }
 
@@ -324,4 +341,14 @@ for (const dialog of [gameUI.leaderboard.dialog, gameUI.gameOver.dialog]) {
     dialogObserver.observe(dialog, { attributes: true, attributeFilter: ["open"] });
 }
 
+finishGameIfNeeded();
 updateControls();
+
+if (savedSession.status === "missing") {
+    saveGameSession();
+} else if (savedSession.status === "invalid" || savedSession.status === "unavailable") {
+    gameUI.storageNotice.hidden = false;
+    gameUI.storageNotice.textContent = savedSession.status === "invalid"
+        ? "Сохранённая игра повреждена. Начата новая игра."
+        : "Сохранение недоступно. Игра продолжится в этой вкладке, но может потеряться после её закрытия.";
+}
